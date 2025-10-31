@@ -6,6 +6,7 @@ import { AuthProvider } from './lib/auth.jsx';
 
 // Pages
 import AgentManagement from './pages/AgentManagement.jsx';
+import Analytics from './pages/Analytics.jsx';
 import ApiKeys from './pages/ApiKeys.jsx';
 import ChatTester from './pages/ChatTester.jsx';
 import Dashboard from './pages/Dashboard.jsx';
@@ -19,6 +20,7 @@ import Profile from './pages/Profile.jsx';
 import PromptTuner from './pages/PromptTuner.jsx';
 import Signup from './pages/Signup.jsx';
 import WidgetTest from './pages/WidgetTest.jsx';
+import TenantSettings from './pages/TenantSettings.jsx';
 
 function App() {
   return (
@@ -85,6 +87,22 @@ function App() {
             <ProtectedRoute>
               <Layout>
                 <HandoffCenter />
+              </Layout>
+            </ProtectedRoute>
+          } />
+
+          <Route path="/analytics" element={
+            <ProtectedRoute>
+              <Layout>
+                <Analytics />
+              </Layout>
+            </ProtectedRoute>
+          } />
+
+          <Route path="/tenant-settings" element={
+            <ProtectedRoute>
+              <Layout>
+                <TenantSettings />
               </Layout>
             </ProtectedRoute>
           } />

@@ -1,10 +1,15 @@
 import { MessageSquare } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import ChatWidget from '../components/ChatWidget.jsx';
 
 const WidgetTest = () => {
   const [apiKey, setApiKey] = useState('');
   const [mountedKey, setMountedKey] = useState('');
+
+  useEffect(() => {
+    const saved = localStorage.getItem('widget_last_api_key');
+    if (saved) setApiKey(saved);
+  }, []);
 
   const isValidKey = apiKey.startsWith('sk_') && apiKey.length > 16;
 
@@ -20,7 +25,15 @@ const WidgetTest = () => {
             <input
               type="text"
               value={apiKey}
-              onChange={(e) => setApiKey(e.target.value.trim())}
+              onChange={(e) => {
+                const v = e.target.value.trim();
+                setApiKey(v);
+                if (v && v.startsWith('sk_')) {
+                  localStorage.setItem('widget_last_api_key', v);
+                } else if (!v) {
+                  localStorage.removeItem('widget_last_api_key');
+                }
+              }}
               placeholder="sk_XXXXXXXXXXXXXXXXXXXXXXXX"
               className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent text-sm"
             />

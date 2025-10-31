@@ -289,3 +289,136 @@ router.get('/billing/subscription', authenticateToken, requireRole(['owner', 'ad
 router.get('/protected/usage', authenticateToken, requireActiveSubscription(), async (req, res) => {
   res.json({ usage: req.tenant.usage, limits: req.tenant.limits });
 });
+
+router.post('/seed/premium-sample', async (req, res) => {
+  try {
+    if (process.env.NODE_ENV === 'production') {
+      return res.status(403).json({ error: 'Not allowed in production' });
+    }
+
+    const Tenant = (await import('../models/Tenant.js')).default;
+    const ApiKey = (await import('../models/ApiKey.js')).default;
+    const KBItem = (await import('../models/KBItem.js')).default;
+
+    // Reuse if already exists
+    let tenant = await Tenant.findOne({ slug: 'acme-support' });
+    if (!tenant) {
+      tenant = new Tenant({
+        name: 'Acme Support',
+        slug: 'acme-support',
+        industry: 'saas',
+        subscription: { plan: 'enterprise', status: 'active' },
+        limits: { conversations: 100000, apiCalls: 1000000, knowledgeItems: 10000, agents: 1000 },
+        settings: {
+          chatWidget: {
+            primaryColor: '#10B981',
+            position: 'bottom-right',
+            welcomeMessage: 'Hi! I\'m your Acme AI assistant. How can I help?',
+            placeholder: 'Type your message...',
+            showBranding: true
+          },
+          ai: {
+            systemPrompt: 'You are Acme Corp\'s support AI. Be concise, friendly, and helpful. Escalate to human agent when needed.',
+            temperature: 0.4,
+            maxTokens: 400,
+            model: 'Meta-Llama-3.1-8B-Instruct'
+          },
+          handoff: {
+            enabled: true,
+            triggerKeywords: ['human', 'agent', 'person', 'representative', 'support', 'help'],
+            autoEscalate: true,
+            escalationThreshold: 2
+          }
+        }
+      });
+      await tenant.save();
+    }
+
+    // Create users
+    let owner = await User.findOne({ email: 'owner@acme.test' });
+    if (!owner) {
+      owner = new User({
+        email: 'owner@acme.test',
+        name: 'Acme Owner',
+        role: 'owner',
+        password: 'Password123!',
+        tenantId: tenant._id
+      });
+      await owner.save();
+    }
+
+    let admin = await User.findOne({ email: 'admin@acme.test' });
+    if (!admin) {
+      admin = new User({
+        email: 'admin@acme.test',
+        name: 'Acme Admin',
+        role: 'admin',
+        password: 'Password123!',
+        tenantId: tenant._id
+      });
+      await admin.save();
+    }
+
+    let agent = await User.findOne({ email: 'agent@acme.test' });
+    if (!agent) {
+      agent = new User({
+        email: 'agent@acme.test',
+        name: 'Alex Agent',
+        role: 'agent',
+        password: 'Password123!',
+        tenantId: tenant._id
+      });
+      await agent.save();
+      await tenant.incrementUsage('agents');
+    }
+
+    // Create API key
+    let apiKey = await ApiKey.findOne({ tenantId: tenant._id, name: 'Default Widget Key' });
+    if (!apiKey) {
+      apiKey = new ApiKey({
+        tenantId: tenant._id,
+        name: 'Default Widget Key',
+        permissions: ['chat:read', 'chat:write', 'kb:read', 'analytics:read'],
+        allowedOrigins: ['*']
+      });
+      await apiKey.save();
+    }
+
+    // Create KB items
+    const kbCount = await KBItem.countDocuments({ tenantId: tenant._id });
+    if (kbCount === 0) {
+      const items = [
+        {
+          question: 'What is Acme SaaS pricing?',
+          answer: 'We offer Starter ($19), Pro ($49), and Enterprise (custom).',
+          category: 'pricing',
+          tags: ['pricing', 'plans']
+        },
+        {
+          question: 'How do I reset my password?',
+          answer: 'Click “Forgot password” on the login page and follow the email link.',
+          category: 'account',
+          tags: ['account', 'password']
+        },
+        {
+          question: 'How to contact human support?',
+          answer: 'Ask for a human agent here or email support@acme.test for urgent issues.',
+          category: 'support',
+          tags: ['support', 'handoff']
+        }
+      ];
+
+      await KBItem.insertMany(items.map(i => ({ ...i, tenantId: tenant._id })));
+    }
+
+    res.json({
+      message: 'Premium sample tenant ready',
+      tenant: { id: tenant._id, name: tenant.name, slug: tenant.slug },
+      users: [owner.toJSON(), admin.toJSON(), agent.toJSON()],
+      apiKey: apiKey.key
+    });
+  } catch (error) {
+    console.error('Seed premium sample error:', error);
+    res.status(500).json({ error: 'Failed to seed premium tenant' });
+  }
+});

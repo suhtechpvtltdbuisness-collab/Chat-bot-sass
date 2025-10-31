@@ -14,11 +14,14 @@ const ChatWidget = ({
   const [messages, setMessages] = useState([]);
   const [inputValue, setInputValue] = useState('');
   const [sessionId, setSessionId] = useState(null);
+  const [conversationId, setConversationId] = useState(null);
   const [loading, setLoading] = useState(false);
   const [typing, setTyping] = useState(false);
   const [error, setError] = useState(null);
   const [isTransferred, setIsTransferred] = useState(false);
   const [showTransferButton, setShowTransferButton] = useState(true);
+  const [showDetails, setShowDetails] = useState(false);
+  const [visitor, setVisitor] = useState({ name: '', email: '', orderId: '', phone: '' });
   const messagesEndRef = useRef(null);
 
   const widgetConfig = {
@@ -36,7 +39,10 @@ const ChatWidget = ({
 
   // Socket.IO setup for real-time communication
   useEffect(() => {
-    if (!sessionId) return;
+    if (!conversationId) return;
+
+    // Ensure a socket connection exists (no auth needed for widget)
+    socketManager.connect();
 
     // Listen for agent messages
     const handleAgentMessage = (data) => {
@@ -63,11 +69,15 @@ const ChatWidget = ({
     socketManager.on('new-message', handleAgentMessage);
     socketManager.on('agent-joined', handleAgentJoined);
 
+    // Join room for this conversation
+    socketManager.joinConversation(conversationId);
+
     return () => {
       socketManager.off('new-message', handleAgentMessage);
       socketManager.off('agent-joined', handleAgentJoined);
+      socketManager.leaveConversation(conversationId);
     };
-  }, [sessionId]);
+  }, [conversationId]);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -84,10 +94,12 @@ const ChatWidget = ({
           userAgent: navigator.userAgent,
           referrer: document.referrer,
           url: window.location.href
-        }
+        },
+        visitor: sanitizeVisitor(visitor)
       });
 
       setSessionId(response.data.sessionId);
+      setConversationId(response.data.conversationId);
 
       if (response.data.message) {
         setMessages([{
@@ -99,7 +111,8 @@ const ChatWidget = ({
       }
 
       // Join conversation room for real-time updates
-      socketManager.joinConversation(response.data.sessionId);
+      socketManager.connect();
+      socketManager.joinConversation(response.data.conversationId);
 
     } catch (error) {
       console.error('Failed to start conversation:', error);
@@ -128,7 +141,8 @@ const ChatWidget = ({
     try {
       const response = await widgetAPI.sendMessage(apiKey, {
         sessionId,
-        message: userMessage.content
+        message: userMessage.content,
+        visitorData: hasVisitorData(visitor) ? sanitizeVisitor(visitor) : undefined
       });
 
       const assistantMessage = {
@@ -231,6 +245,19 @@ const ChatWidget = ({
       hour: '2-digit',
       minute: '2-digit'
     });
+  };
+
+  const hasVisitorData = (v) => {
+    return Boolean(v?.name || v?.email || v?.orderId || v?.phone);
+  };
+
+  const sanitizeVisitor = (v) => {
+    const out = {};
+    if (v.name) out.name = v.name;
+    if (v.email) out.email = v.email;
+    if (v.orderId) out.orderId = v.orderId;
+    if (v.phone) out.phone = v.phone;
+    return out;
   };
 
   if (!apiKey) {
@@ -345,6 +372,53 @@ const ChatWidget = ({
                   >
                     <Send className="h-4 w-4" />
                   </button>
+                </div>
+
+                {/* Optional visitor details for better support */}
+                <div className="mt-2">
+                  <button
+                    onClick={() => setShowDetails(!showDetails)}
+                    className="text-xs text-gray-600 hover:text-gray-800"
+                    disabled={!sessionId}
+                  >
+                    {showDetails ? 'Hide details' : 'Add details for faster support'}
+                  </button>
+                  {showDetails && (
+                    <div className="grid grid-cols-2 gap-2 mt-2">
+                      <input
+                        type="text"
+                        placeholder="Name"
+                        value={visitor.name}
+                        onChange={(e) => setVisitor({ ...visitor, name: e.target.value })}
+                        className="px-2 py-1 border border-gray-300 rounded text-xs"
+                        disabled={!sessionId}
+                      />
+                      <input
+                        type="email"
+                        placeholder="Email"
+                        value={visitor.email}
+                        onChange={(e) => setVisitor({ ...visitor, email: e.target.value })}
+                        className="px-2 py-1 border border-gray-300 rounded text-xs"
+                        disabled={!sessionId}
+                      />
+                      <input
+                        type="text"
+                        placeholder="Order ID / Ref"
+                        value={visitor.orderId}
+                        onChange={(e) => setVisitor({ ...visitor, orderId: e.target.value })}
+                        className="px-2 py-1 border border-gray-300 rounded text-xs"
+                        disabled={!sessionId}
+                      />
+                      <input
+                        type="text"
+                        placeholder="Phone"
+                        value={visitor.phone}
+                        onChange={(e) => setVisitor({ ...visitor, phone: e.target.value })}
+                        className="px-2 py-1 border border-gray-300 rounded text-xs"
+                        disabled={!sessionId}
+                      />
+                    </div>
+                  )}
                 </div>
 
                 {/* Transfer button */}

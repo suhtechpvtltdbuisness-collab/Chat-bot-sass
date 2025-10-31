@@ -21,6 +21,9 @@ const ChatTester = () => {
   const [chatKey, setChatKey] = useState(0); // Force re-render of chat widget
 
   useEffect(() => {
+    // Restore last used full API key for testing
+    const lastKey = localStorage.getItem('tester_last_api_key');
+    if (lastKey) setManualApiKey(lastKey);
     loadApiKeys();
   }, []);
 
@@ -127,7 +130,15 @@ const ChatTester = () => {
                   <input
                     type="text"
                     value={manualApiKey}
-                    onChange={(e) => setManualApiKey(e.target.value)}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setManualApiKey(v);
+                      if (v && /^sk_/.test(v)) {
+                        localStorage.setItem('tester_last_api_key', v);
+                      } else if (!v) {
+                        localStorage.removeItem('tester_last_api_key');
+                      }
+                    }}
                     placeholder="Paste full API key (starts with sk_)"
                     className="input-field flex-1"
                   />

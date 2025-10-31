@@ -103,6 +103,13 @@ io.on('connection', (socket) => {
       status: 'online'
     });
     console.log(`Agent ${data.agentId} is online`);
+    // Track online agent for auto-assign and process queued handoffs
+    try {
+      handoffService.setAgentOnline(data.tenantId, data.agentId);
+      setImmediate(() => handoffService.processQueue());
+    } catch (e) {
+      console.error('Failed to mark agent online:', e.message);
+    }
   });
 
   socket.on('agent-offline', (data) => {
@@ -112,6 +119,11 @@ io.on('connection', (socket) => {
       status: 'offline'
     });
     console.log(`Agent ${data.agentId} is offline`);
+    try {
+      handoffService.setAgentOffline(data.tenantId, data.agentId);
+    } catch (e) {
+      console.error('Failed to mark agent offline:', e.message);
+    }
   });
 
   socket.on('join-conversation', (conversationId) => {

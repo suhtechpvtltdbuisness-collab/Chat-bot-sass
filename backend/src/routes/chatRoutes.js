@@ -2,17 +2,20 @@ import express from 'express';
 import { body, validationResult } from 'express-validator';
 import { v4 as uuidv4 } from 'uuid';
 import { authenticateToken } from '../middleware/auth.js';
-import { authenticateApiKey, requirePermission } from '../middleware/tenant.js';
+import { authenticateApiKey, requirePermission, trackUsage } from '../middleware/tenant.js';
 import Conversation from '../models/Conversation.js';
 import Message from '../models/Message.js';
 import embeddingService from '../services/embedding.js';
+import externalContextService from '../services/externalContext.js';
 import handoffService from '../services/handoff.js';
+import { detectSupportIntent } from '../services/intent.js';
 import llmProvider from '../services/llmProvider.js';
+import supportTools from '../services/supportTools.js';
 
 const router = express.Router();
 
 // Start new conversation (API endpoint)
-router.post('/start', authenticateApiKey, requirePermission('chat:write'), [
+router.post('/start', authenticateApiKey, requirePermission('chat:write'), trackUsage('apiCalls'), [
   body('visitorId').optional().trim(),
   body('metadata').optional().isObject(),
   body('visitor').optional().isObject()
@@ -74,7 +77,7 @@ router.post('/start', authenticateApiKey, requirePermission('chat:write'), [
 });
 
 // Send message (API endpoint)
-router.post('/message', authenticateApiKey, requirePermission('chat:write'), [
+router.post('/message', authenticateApiKey, requirePermission('chat:write'), trackUsage('apiCalls'), [
   body('sessionId').trim().isLength({ min: 1 }),
   body('message').trim().isLength({ min: 1 }),
   body('visitorData').optional().isObject()
@@ -185,6 +188,15 @@ router.post('/message', authenticateApiKey, requirePermission('chat:write'), [
       3
     );
 
+    // Detect support intent and attempt tool execution (tenant-configured)
+    const intent = detectSupportIntent(userMessage);
+    const toolResult = await supportTools.execute(intent, {
+      tenant: req.tenant,
+      message: userMessage,
+      sessionId,
+      visitor: conversation.visitor,
+    });
+
     // Build context
     let contextPrompt = req.tenant.settings.ai.systemPrompt;
 
@@ -193,6 +205,36 @@ router.post('/message', authenticateApiKey, requirePermission('chat:write'), [
       knowledgeResults.forEach(result => {
         contextPrompt += `Q: ${result.item.question}\nA: ${result.item.answer}\n\n`;
       });
+    }
+
+    if (toolResult) {
+      contextPrompt += `\n\nSupport tool (${toolResult.type}) findings:`;
+      if (toolResult.context) contextPrompt += `\n${toolResult.context}`;
+      if (toolResult.snippets?.length) {
+        contextPrompt += '\n' + toolResult.snippets.map((s, i) => `(${i + 1}) ${s}`).join('\n');
+      }
+      contextPrompt += '\n';
+    }
+
+    // Fetch tenant-specific external context (e.g., from tenant's website/database)
+    try {
+      const external = await externalContextService.fetchContextForMessage(req.tenant, {
+        query: userMessage,
+        sessionId,
+        visitor: conversation.visitor,
+      });
+      if (external) {
+        contextPrompt += '\n\nTenant external data:';
+        if (external.context) {
+          contextPrompt += `\n${external.context}`;
+        }
+        if (external.snippets && external.snippets.length > 0) {
+          contextPrompt += '\n' + external.snippets.map((s, i) => `(${i + 1}) ${s}`).join('\n');
+        }
+        contextPrompt += '\n';
+      }
+    } catch (extErr) {
+      console.warn('External context integration error:', extErr?.message || extErr);
     }
 
     // Prepare messages for LLM
@@ -262,7 +304,7 @@ router.post('/message', authenticateApiKey, requirePermission('chat:write'), [
 });
 
 // Get conversation history (API endpoint)
-router.get('/:sessionId/history', authenticateApiKey, requirePermission('chat:read'), async (req, res) => {
+router.get('/:sessionId/history', authenticateApiKey, requirePermission('chat:read'), trackUsage('apiCalls'), async (req, res) => {
   try {
     const { sessionId } = req.params;
     const { limit = 50 } = req.query;
@@ -297,8 +339,43 @@ router.get('/:sessionId/history', authenticateApiKey, requirePermission('chat:re
   }
 });
 
+// Get conversation history for dashboard (token auth)
+router.get('/admin/:conversationId/history', authenticateToken, async (req, res) => {
+  try {
+    const { conversationId } = req.params;
+    const tenantId = req.tenant._id;
+
+    const conversation = await Conversation.findOne({ _id: conversationId, tenantId });
+
+    if (!conversation) {
+      return res.status(404).json({ error: 'Conversation not found' });
+    }
+
+    const messages = await Message.getConversationHistory(conversation._id, 200);
+
+    res.json({
+      sessionId: conversation.sessionId,
+      conversationId: conversation._id,
+      status: conversation.status,
+      messages: messages.map(msg => ({
+        id: msg._id,
+        role: msg.role,
+        content: msg.content,
+        timestamp: msg.createdAt,
+        metadata: msg.metadata
+      })),
+      visitor: conversation.visitor,
+      assignedAgent: conversation.assignedAgent
+    });
+
+  } catch (error) {
+    console.error('Admin get history error:', error);
+    res.status(500).json({ error: 'Failed to get conversation history' });
+  }
+});
+
 // End conversation
-router.post('/:sessionId/end', authenticateApiKey, requirePermission('chat:write'), [
+router.post('/:sessionId/end', authenticateApiKey, requirePermission('chat:write'), trackUsage('apiCalls'), [
   body('reason').optional().trim(),
   body('satisfaction').optional().isObject()
 ], async (req, res) => {
@@ -398,7 +475,7 @@ router.get('/conversations', authenticateToken, async (req, res) => {
 });
 
 // Request handoff (API endpoint)
-router.post('/:sessionId/handoff', authenticateApiKey, requirePermission('chat:write'), [
+router.post('/:sessionId/handoff', authenticateApiKey, requirePermission('chat:write'), trackUsage('apiCalls'), [
   body('reason').trim().isLength({ min: 1 }),
   body('priority').optional().isIn(['low', 'medium', 'high', 'urgent']),
   body('department').optional().trim()
@@ -454,6 +531,44 @@ router.post('/:conversationId/agent/accept', authenticateToken, [
   } catch (error) {
     console.error('Agent accept handoff error:', error);
     res.status(500).json({ error: 'Failed to accept handoff' });
+  }
+});
+
+// Agent assigns themselves to an unassigned conversation
+router.post('/:conversationId/agent/assign', authenticateToken, async (req, res) => {
+  try {
+    const { conversationId } = req.params;
+    const agentId = req.user._id.toString();
+    const io = req.app.get('io');
+
+    const conversation = await Conversation.findById(conversationId);
+    if (!conversation || conversation.tenantId.toString() !== req.tenant._id.toString()) {
+      return res.status(404).json({ error: 'Conversation not found' });
+    }
+
+    if (conversation.assignedAgent) {
+      // Already assigned; allow if same agent
+      if (conversation.assignedAgent.toString() !== agentId) {
+        return res.status(409).json({ error: 'Conversation already assigned to another agent' });
+      }
+      return res.json({ success: true, assigned: true });
+    }
+
+    // Assign and set status
+    await conversation.assignToAgent(agentId, { reason: 'Agent claimed conversation', priority: 'medium' });
+
+    // Send intro message and emit join event
+    await handoffService.addAgentMessage(conversationId, agentId, `Hi! I'm ${req.user.name}, I'll help you now.`);
+    if (io) {
+      io.to(`conversation-${conversationId}`).emit('agent-joined', {
+        agent: { id: agentId, name: req.user.name }
+      });
+    }
+
+    res.json({ success: true, assigned: true });
+  } catch (error) {
+    console.error('Agent assign conversation error:', error);
+    res.status(500).json({ error: 'Failed to assign conversation' });
   }
 });
 

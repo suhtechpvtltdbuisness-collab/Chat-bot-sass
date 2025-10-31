@@ -6,6 +6,7 @@ class HandoffService {
     this.pendingHandoffs = new Map(); // conversationId -> handoff data
     this.agentQueues = new Map(); // tenantId -> agent queue
     this.io = null; // injected Socket.IO instance
+    this.onlineAgents = new Map(); // tenantId -> Set(agentIds)
   }
 
   async requestHandoff(conversationId, reason, priority = 'medium', department = null) {
@@ -70,7 +71,11 @@ class HandoffService {
         notes: `Handoff requested: ${reason}`
       });
 
-      // Notify agent via Socket.IO
+      // Auto-send intro from agent and emit joined immediately
+      const introMessage = `Hi! I'm ${selectedAgent.name}. I'll help you now.`;
+      await this.addAgentMessage(conversationId, selectedAgent._id, introMessage);
+
+      // Notify agent and tenant via Socket.IO
       const io = this.getSocketIO();
       if (io) {
         // Notify specific agent
@@ -93,7 +98,14 @@ class HandoffService {
           timestamp: new Date()
         });
 
-        console.log(`Handoff notification sent to agent ${selectedAgent._id} and tenant ${conversation.tenantId._id}`);
+        // Emit agent joined to the conversation room for the customer
+        io.to(`conversation-${conversationId}`).emit('agent-joined', {
+          agent: {
+            id: selectedAgent._id,
+            name: selectedAgent.name
+          },
+          message: introMessage
+        });
       }
 
       // Add system message
@@ -120,6 +132,19 @@ class HandoffService {
     } catch (error) {
       console.error('Handoff request error:', error);
       throw error;
+    }
+  }
+
+  setAgentOnline(tenantId, agentId) {
+    const key = String(tenantId);
+    if (!this.onlineAgents.has(key)) this.onlineAgents.set(key, new Set());
+    this.onlineAgents.get(key).add(String(agentId));
+  }
+
+  setAgentOffline(tenantId, agentId) {
+    const key = String(tenantId);
+    if (this.onlineAgents.has(key)) {
+      this.onlineAgents.get(key).delete(String(agentId));
     }
   }
 
@@ -182,12 +207,15 @@ class HandoffService {
       query.department = department;
     }
 
-    // In a real implementation, you'd also check:
-    // - Current workload
-    // - Online status
-    // - Working hours
+    const agents = await User.find(query).select('name email role preferences');
 
-    return User.find(query).select('name email role preferences');
+    // Filter to online agents if any are online for tenant
+    const onlineSet = this.onlineAgents.get(String(tenantId));
+    if (onlineSet && onlineSet.size > 0) {
+      return agents.filter(a => onlineSet.has(String(a._id)));
+    }
+    // If no online info, return all active (fallback)
+    return agents;
   }
 
   selectBestAgent(agents, priority) {

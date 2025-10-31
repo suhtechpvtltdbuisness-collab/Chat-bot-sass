@@ -7,7 +7,7 @@ import { useAuth } from '../lib/auth.jsx';
 import socketManager from '../lib/socket.js';
 
 const HandoffCenter = () => {
-  const { user, isAgent } = useAuth();
+  const { user, tenant, isAgent } = useAuth();
   const [conversations, setConversations] = useState([]);
   const [activeConversation, setActiveConversation] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -29,7 +29,7 @@ const HandoffCenter = () => {
     if (!user || !isAgent) return;
 
     const token = localStorage.getItem('token');
-    const tenantId = user.tenantId;
+    const tenantId = (user?.tenantId?._id || user?.tenantId || tenant?.id || tenant?._id);
 
     // Connect to socket
     socketManager.connect(token, tenantId);
@@ -412,7 +412,7 @@ const ConversationDetail = ({ conversation, onTakeConversation, onUpdate }) => {
 
   const loadMessages = async () => {
     try {
-      const response = await chatAPI.getHistory(conversation.sessionId);
+      const response = await chatAPI.getHistoryAdmin(conversation._id);
       setMessages(response.data.messages);
     } catch (error) {
       console.error('Failed to load messages:', error);
@@ -464,12 +464,46 @@ const ConversationDetail = ({ conversation, onTakeConversation, onUpdate }) => {
           </div>
         </div>
 
-        {isAgent && conversation.status === 'transferred' && !conversation.assignedAgent && (
+        {isAgent && conversation.status !== 'ended' && !conversation.assignedAgent && (
           <button
-            onClick={() => onTakeConversation(conversation._id)}
+            onClick={async () => {
+              try {
+                const resp = await chatAPI.agentAssign(conversation._id);
+                if (resp.data?.success) {
+                  toast.success('Conversation assigned to you');
+                  await onUpdate();
+                }
+              } catch (e) {
+                console.error('Assign failed', e);
+                toast.error(e.response?.data?.error || 'Failed to assign');
+              }
+            }}
             className="btn-primary"
           >
             Take Conversation
+          </button>
+        )}
+
+        {isAgent && conversation.status !== 'ended' && (
+          (conversation.assignedAgent === user._id) ||
+          (typeof conversation.assignedAgent === 'object' && conversation.assignedAgent?._id === user._id)
+        ) && conversation.status !== 'transferred' && (
+          <button
+            onClick={async () => {
+              try {
+                const resp = await chatAPI.agentAccept(conversation._id, { message: null });
+                if (resp.data?.success) {
+                  toast.success('Handoff accepted');
+                  await onUpdate();
+                }
+              } catch (e) {
+                console.error('Accept failed', e);
+                toast.error(e.response?.data?.error || 'Failed to accept');
+              }
+            }}
+            className="btn-secondary ml-2"
+          >
+            Accept Handoff
           </button>
         )}
       </div>
@@ -511,7 +545,10 @@ const ConversationDetail = ({ conversation, onTakeConversation, onUpdate }) => {
       </div>
 
       {/* Message Input */}
-      {isAgent && conversation.assignedAgent === user._id && (
+      {isAgent && (
+        (conversation.assignedAgent === user._id) ||
+        (typeof conversation.assignedAgent === 'object' && conversation.assignedAgent?._id === user._id)
+      ) && (
         <div className="pt-4 border-t border-gray-200">
           <div className="flex items-center space-x-2">
             <input

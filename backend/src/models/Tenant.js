@@ -65,6 +65,18 @@ const tenantSchema = new mongoose.Schema({
       maxTokens: { type: Number, default: 500 },
       model: { type: String, default: 'Meta-Llama-3.1-8B-Instruct' }
     },
+    data: {
+      // Optional external context webhook to fetch tenant-specific data (e.g., website DB)
+      externalContextUrl: { type: String, default: '' },
+      externalContextAuthHeader: { type: String, default: '' },
+      externalContextEnabled: { type: Boolean, default: false },
+      externalContextTimeoutMs: { type: Number, default: 2500 },
+      // Optional specialized endpoints for common support actions (all industries)
+      orderStatusUrl: { type: String, default: '' },
+      billingUrl: { type: String, default: '' },
+      accountLookupUrl: { type: String, default: '' },
+      ticketCreateUrl: { type: String, default: '' },
+    },
     handoff: {
       enabled: { type: Boolean, default: true },
       triggerKeywords: [{ type: String }],

@@ -30,9 +30,10 @@ const Dashboard = () => {
 
   const loadDashboardData = async () => {
     try {
+      const convLimit = isAgent ? 200 : 5;
       const [analyticsRes, conversationsRes] = await Promise.all([
         tenantAPI.getAnalytics(30),
-        chatAPI.getConversations({ limit: 5 })
+        chatAPI.getConversations({ limit: convLimit })
       ]);
 
       setAnalytics(analyticsRes.data);
@@ -372,9 +373,15 @@ const Dashboard = () => {
 
 // Agent-specific dashboard component
 const AgentDashboard = ({ user, tenant, conversations }) => {
-  const myConversations = conversations.filter(c => c.assignedAgent === user._id);
-  const pendingHandoffs = conversations.filter(c => c.status === 'transferred' && !c.assignedAgent);
-  const activeConversations = myConversations.filter(c => c.status === 'active');
+  const isAssignedToMe = (c) => {
+    if (!c.assignedAgent) return false;
+    if (typeof c.assignedAgent === 'string') return c.assignedAgent === user._id;
+    return c.assignedAgent?._id === user._id;
+  };
+
+  const myConversations = conversations.filter(isAssignedToMe);
+  const pendingHandoffs = conversations.filter(c => !c.assignedAgent && c.status !== 'ended');
+  const activeConversations = myConversations.filter(c => c.status !== 'ended');
 
   const formatTimeAgo = (timestamp) => {
     const now = new Date();
@@ -386,6 +393,17 @@ const AgentDashboard = ({ user, tenant, conversations }) => {
     if (diffInMinutes < 1440) return `${Math.floor(diffInMinutes / 60)}h ago`;
     return `${Math.floor(diffInMinutes / 1440)}d ago`;
   };
+
+  // Simple average minutes since last update for my assigned
+  const avgMinutes = (() => {
+    if (myConversations.length === 0) return null;
+    const now = Date.now();
+    const total = myConversations.reduce((sum, c) => {
+      const t = new Date(c.updatedAt || c.createdAt).getTime();
+      return sum + Math.max(0, (now - t) / 60000);
+    }, 0);
+    return Math.round(total / myConversations.length);
+  })();
 
   return (
     <div className="p-6 bg-gradient-to-br from-blue-50 via-white to-purple-50 min-h-screen">
@@ -458,7 +476,7 @@ const AgentDashboard = ({ user, tenant, conversations }) => {
           <div className="flex items-center justify-between">
             <div>
               <p className="text-sm font-medium text-gray-600">Response Time</p>
-              <p className="text-3xl font-bold text-purple-600">2.3m</p>
+              <p className="text-3xl font-bold text-purple-600">{avgMinutes === null ? '—' : `${avgMinutes}m`}</p>
             </div>
             <div className="p-3 bg-purple-100 rounded-lg">
               <Clock className="h-6 w-6 text-purple-600" />

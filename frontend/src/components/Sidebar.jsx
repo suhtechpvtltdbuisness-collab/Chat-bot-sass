@@ -40,6 +40,7 @@ const Sidebar = () => {
         { name: 'API Keys', href: '/api-keys', icon: Key },
         { name: 'Knowledge Base', href: '/knowledge-base', icon: BookOpen },
         { name: 'Prompt Tuner', href: '/prompt-tuner', icon: Settings },
+        { name: 'Tenant Settings', href: '/tenant-settings', icon: Settings },
         { name: 'Chat Tester', href: '/chat-tester', icon: MessageSquare },
         { name: 'Agents', href: '/agents', icon: Users },
         { name: 'Handoff Center', href: '/handoff-center', icon: Headphones },

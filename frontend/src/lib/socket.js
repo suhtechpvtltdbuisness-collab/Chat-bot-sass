@@ -12,7 +12,7 @@ class SocketManager {
       return this.socket;
     }
 
-    const backendUrl = import.meta.env.VITE_API_URL || 'https://api.suhtech.shop';
+    const backendUrl = import.meta.env.VITE_API_URL || 'https://api.suhtech.shop/api';
 
     this.socket = io(backendUrl, {
       auth: {

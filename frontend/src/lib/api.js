@@ -92,9 +92,11 @@ export const kbAPI = {
 export const chatAPI = {
   getConversations: (params = {}) => api.get('/chat/conversations', { params }),
   getHistory: (sessionId, limit = 50) => api.get(`/chat/${sessionId}/history?limit=${limit}`),
+  getHistoryAdmin: (conversationId) => api.get(`/chat/admin/${conversationId}/history`),
   endConversation: (sessionId, data) => api.post(`/chat/${sessionId}/end`, data),
   requestHandoff: (sessionId, data) => api.post(`/chat/${sessionId}/handoff`, data),
   agentAccept: (conversationId, data) => api.post(`/chat/${conversationId}/agent/accept`, data),
+  agentAssign: (conversationId) => api.post(`/chat/${conversationId}/agent/assign`),
   agentMessage: (conversationId, data) => api.post(`/chat/${conversationId}/agent/message`, data)
 };
 
