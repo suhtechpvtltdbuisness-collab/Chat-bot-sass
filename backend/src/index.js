@@ -25,12 +25,11 @@ const server = createServer(app);
 
 // CORS configuration - Allow all origins
 app.use(cors({
-  origin: true,
-  credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-API-Key', 'Origin', 'X-Requested-With', 'Accept'],
-  optionsSuccessStatus: 200
+  origin: "*",
+  methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization", "X-API-Key"],
 }));
+
 
 // Socket.IO config - Allow all origins
 const io = new Server(server, {
